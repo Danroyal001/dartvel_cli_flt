@@ -68,7 +68,8 @@ impl FlutterEngine {
         let user_data_ptr: *mut UserData = &mut *user_data;
         let user_data_ptr: *mut std::ffi::c_void = user_data_ptr as *mut std::ffi::c_void;
 
-        let project_args = FlutterProjectArgs::new(assets_dir, icu_data_path, user_data_ptr);
+        let vsync = user_data.callbacks.vsync_callback.is_some();
+        let project_args = FlutterProjectArgs::new(assets_dir, icu_data_path, user_data_ptr, vsync);
 
         let mut engine = Self {
             engine: std::ptr::null_mut(),
@@ -184,50 +185,84 @@ impl FlutterEngine {
         }
     }
 
+    /// One pointer event from the mouse. `scroll` is `(dx, dy)` in physical
+    /// pixels for a scroll signal; `buttons` is the Flutter button mask.
     pub fn send_pointer_event(
         &self,
         phase: FlutterPointerPhase,
         (x, y): (f64, f64),
         signal_kind: FlutterPointerSignalKind,
-        scroll_delta_y: f64,
-        buttons: Vec<FlutterPointerMouseButton>,
+        (scroll_delta_x, scroll_delta_y): (f64, f64),
+        buttons: i64,
     ) -> Result<(), Error> {
         let flutter_pointer_event = sys::FlutterPointerEvent {
             struct_size: std::mem::size_of::<sys::FlutterPointerEvent>(),
             phase: phase.into(),
-            // phase: FlutterPointerPhase_kHover,
             timestamp: self.duration_from_start().as_micros() as usize,
             x,
             y,
             device: 0,
             signal_kind: signal_kind.into(),
-            scroll_delta_x: 0.0,
+            scroll_delta_x,
             scroll_delta_y,
             device_kind: sys::FlutterPointerDeviceKind_kFlutterPointerDeviceKindMouse,
-            // Also new. A terminal has no stylus and reports mouse events, so
-            // the range is degenerate and pressure sits at its minimum, which
-            // is what Flutter reads as "no pressure information".
+            // A terminal has no stylus: a degenerate range, pressure at its
+            // minimum, which Flutter reads as no pressure information.
             pressure: 0.0,
             pressure_min: 0.0,
             pressure_max: 1.0,
-            buttons: buttons.into_iter().fold(0, |acc, button| {
-                acc | sys::FlutterPointerMouseButtons::from(button) as i64
-            }),
-            // buttons: sys::FlutterPointerMouseButtons_kFlutterPointerButtonMouseMiddle as i64,
+            buttons,
             pan_x: 0.0,
             pan_y: 0.0,
             scale: 0.0,
             rotation: 0.0,
             view_id: 0,
         };
-
-        let result = unsafe {
-            sys::FlutterEngineSendPointerEvent(self.get_engine(), &flutter_pointer_event, 1)
-        };
+        let result = unsafe { sys::FlutterEngineSendPointerEvent(self.get_engine(), &flutter_pointer_event, 1) };
         match result {
             sys::FlutterEngineResult_kSuccess => Ok(()),
             err => Err(err.into()),
         }
+    }
+
+    /// A key event for `HardwareKeyboard`. `kind` is 0 up, 1 down, 2 repeat.
+    pub fn send_key_event(&self, kind: u8, physical: u64, logical: u64, character: Option<&str>, synthesized: bool) -> Result<(), Error> {
+        let character = character.and_then(|text| CString::new(text).ok());
+        let event = sys::FlutterKeyEvent {
+            struct_size: std::mem::size_of::<sys::FlutterKeyEvent>(),
+            timestamp: self.duration_from_start().as_micros() as f64,
+            type_: match kind {
+                0 => sys::FlutterKeyEventType_kFlutterKeyEventTypeUp,
+                2 => sys::FlutterKeyEventType_kFlutterKeyEventTypeRepeat,
+                _ => sys::FlutterKeyEventType_kFlutterKeyEventTypeDown,
+            },
+            physical,
+            logical,
+            character: character.as_ref().map_or(std::ptr::null(), |text| text.as_ptr()),
+            synthesized,
+            device_type: sys::FlutterKeyEventDeviceType_kFlutterKeyEventDeviceTypeKeyboard,
+        };
+        let result = unsafe { sys::FlutterEngineSendKeyEvent(self.get_engine(), &event, None, std::ptr::null_mut()) };
+        match result {
+            sys::FlutterEngineResult_kSuccess => Ok(()),
+            err => Err(err.into()),
+        }
+    }
+
+    /// Returns a vsync baton: the frame starts at `start` (engine time,
+    /// nanoseconds; may be in the future) and the next is expected at
+    /// `target`. Must run on the platform thread.
+    pub fn on_vsync(&self, baton: isize, start: u64, target: u64) -> Result<(), Error> {
+        let result = unsafe { sys::FlutterEngineOnVsync(self.get_engine(), baton, start, target) };
+        match result {
+            sys::FlutterEngineResult_kSuccess => Ok(()),
+            err => Err(err.into()),
+        }
+    }
+
+    /// The engine's clock, in nanoseconds.
+    pub fn current_time() -> u64 {
+        unsafe { sys::FlutterEngineGetCurrentTime() }
     }
 
     pub fn send_platform_message(&self, channel: &str, message: &[u8]) -> Result<(), Error> {

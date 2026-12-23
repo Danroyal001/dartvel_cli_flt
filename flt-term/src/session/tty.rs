@@ -142,6 +142,7 @@ static RESTORE_FD: AtomicI32 = AtomicI32::new(-1);
 static CONSOLE_FD: AtomicI32 = AtomicI32::new(-1);
 static RESTORE_TERMIOS: OnceLock<libc::termios> = OnceLock::new();
 static RESTORE_BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+static REARMED_BYTES: std::sync::atomic::AtomicPtr<Vec<u8>> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static RESTORED: AtomicBool = AtomicBool::new(false);
 static WINCH_WRITE: AtomicI32 = AtomicI32::new(-1);
 
@@ -155,6 +156,13 @@ pub fn arm_restore(fd: RawFd, termios: Option<libc::termios>, bytes: Vec<u8>, co
     CONSOLE_FD.store(console_fd.unwrap_or(-1), Ordering::SeqCst);
     RESTORE_FD.store(fd, Ordering::SeqCst);
     RESTORED.store(false, Ordering::SeqCst);
+}
+
+/// Replaces the restore bytes and console after the terminal has been set
+/// up, keeping the descriptor and attributes [arm_restore] recorded.
+pub fn rearm(bytes: Vec<u8>, console_fd: Option<RawFd>) {
+    REARMED_BYTES.store(Box::into_raw(Box::new(bytes)), Ordering::SeqCst);
+    CONSOLE_FD.store(console_fd.unwrap_or(-1), Ordering::SeqCst);
 }
 
 /// Gives the terminal back, once. Async-signal-safe: only write(2),
@@ -171,7 +179,10 @@ pub fn restore_now() {
     if console >= 0 {
         crate::framebuffer::device_text_mode(console);
     }
-    if let Some(bytes) = RESTORE_BYTES.get() {
+    let rearmed = REARMED_BYTES.load(Ordering::SeqCst);
+    // SAFETY: a pointer from Box::into_raw in rearm, never freed.
+    let bytes = if rearmed.is_null() { RESTORE_BYTES.get() } else { Some(unsafe { &*rearmed }) };
+    if let Some(bytes) = bytes {
         let mut rest: &[u8] = bytes;
         while !rest.is_empty() {
             // SAFETY: writing from a static slice.

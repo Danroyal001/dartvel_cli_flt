@@ -4,3 +4,6 @@
 //! rendered frame and the regions that changed to a [frame::FrameEncoder],
 //! and writes the bytes it returns to the terminal.
 pub mod frame;
+pub mod cells;
+pub mod color;
+pub mod sixel;

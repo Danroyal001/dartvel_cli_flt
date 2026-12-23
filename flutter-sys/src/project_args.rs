@@ -12,6 +12,7 @@ pub(crate) struct FlutterProjectArgs {
     #[allow(unused)]
     platform_task_runner: Box<sys::FlutterTaskRunnerDescription>,
     custom_task_runners: Box<sys::FlutterCustomTaskRunners>,
+    vsync: bool,
 }
 
 impl Drop for FlutterProjectArgs {
@@ -28,6 +29,7 @@ impl FlutterProjectArgs {
         assets_path: &str,
         icu_data_path: &str,
         user_data: *mut std::ffi::c_void,
+        vsync: bool,
     ) -> Self {
         let assets_path = CString::new(assets_path).unwrap().into_raw();
         let icu_data_path = CString::new(icu_data_path).unwrap().into_raw();
@@ -54,6 +56,7 @@ impl FlutterProjectArgs {
             icu_data_path,
             platform_task_runner,
             custom_task_runners,
+            vsync,
         }
     }
 
@@ -85,7 +88,7 @@ impl FlutterProjectArgs {
             update_semantics_custom_action_callback: None,
             persistent_cache_path: std::ptr::null(),
             is_persistent_cache_read_only: false,
-            vsync_callback: None,
+            vsync_callback: if self.vsync { Some(vsync_callback) } else { None },
             custom_dart_entrypoint: std::ptr::null(),
             custom_task_runners: &*self.custom_task_runners,
             shutdown_dart_vm_when_done: true,
@@ -147,4 +150,13 @@ extern "C" fn platform_message_callback(
                 response_handle: crate::PlatformMessageResponseHandle::new(message.response_handle),
             })
         });
+}
+
+extern "C" fn vsync_callback(user_data: *mut ::std::os::raw::c_void, baton: isize) {
+    // SAFETY: user_data is the boxed UserData the engine was started with,
+    // alive for as long as the engine is.
+    let user_data: &UserData = unsafe { &*(user_data as *const UserData) };
+    if let Some(callback) = user_data.callbacks.vsync_callback.as_ref() {
+        callback(baton);
+    }
 }

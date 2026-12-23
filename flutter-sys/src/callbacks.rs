@@ -31,4 +31,8 @@ pub struct Callbacks {
     pub get_next_drawable_callback:
         Option<Box<dyn Fn(sys::FlutterFrameInfo) -> sys::FlutterMetalTexture>>,
     pub present_drawable_callback: Option<Box<dyn Fn(&sys::FlutterMetalTexture) -> bool>>,
+    /// The engine waits for a vsync: hand the baton to the platform thread,
+    /// which answers with [crate::FlutterEngine::on_vsync]. None leaves the
+    /// engine on its own timer.
+    pub vsync_callback: Option<Box<dyn Fn(isize) + Send + Sync>>,
 }

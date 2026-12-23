@@ -17,3 +17,6 @@ pub mod pointer;
 pub mod standard_codec;
 pub mod geometry;
 pub mod config;
+pub mod color;
+pub mod cells;
+pub mod sixel;
